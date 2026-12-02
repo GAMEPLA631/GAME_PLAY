@@ -1,0 +1,1338 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DOM HRÔZY [18+] // 3D HOROROVÁ HRA</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #020202;
+      overflow: hidden;
+      font-family: 'Courier New', Courier, monospace;
+      color: #e5e5e5;
+    }
+    #game-container { position: fixed; inset: 0; }
+
+    .scanlines {
+      position: fixed; inset: 0; pointer-events: none; z-index: 5;
+      background: repeating-linear-gradient(
+        to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px,
+        rgba(0,0,0,0.26) 3px, rgba(0,0,0,0.26) 4px
+      );
+    }
+    #blood-overlay {
+      position: fixed; inset: 0; pointer-events: none; z-index: 6;
+      opacity: 0;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(130,0,0,0.85) 0%, transparent 40%),
+        radial-gradient(circle at 80% 75%, rgba(110,0,0,0.9) 0%, transparent 42%),
+        radial-gradient(circle at 50% 50%, transparent 35%, rgba(90,0,0,0.85) 100%);
+      transition: opacity 0.15s ease;
+    }
+
+    /* BODYCAM HUD */
+    #hud {
+      position: fixed; inset: 20px 28px; pointer-events: none; z-index: 8;
+      display: none; flex-direction: column; justify-content: space-between;
+      text-shadow: 0 0 8px #000, 2px 0 rgba(220,0,0,0.6);
+    }
+    .hud-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+    .rec-dot {
+      display: inline-block; width: 11px; height: 11px; border-radius: 50%;
+      background: #dc2626; box-shadow: 0 0 10px #ef4444; margin-right: 8px;
+      animation: blink 1s steps(2) infinite;
+    }
+    @keyframes blink { 0%{opacity:1} 50%{opacity:0.1} }
+
+    .stats-box {
+      background: rgba(0, 0, 0, 0.58);
+      border: 1px solid rgba(185, 28, 28, 0.45);
+      padding: 10px 16px;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+    .hp-bar-bg {
+      width: 160px; height: 8px; background: #1f1f1f; margin-top: 4px; border: 1px solid #450a0a;
+    }
+    #hp-bar {
+      width: 100%; height: 100%; background: linear-gradient(90deg, #7f1d1d, #dc2626);
+      transition: width 0.25s;
+    }
+    .bat-bar-bg {
+      width: 160px; height: 6px; background: #1f1f1f; margin-top: 4px;
+    }
+    #bat-bar {
+      width: 100%; height: 100%; background: #facc15; transition: width 0.2s;
+    }
+    .crosshair {
+      position: fixed; top: 50%; left: 50%; width: 4px; height: 4px;
+      background: rgba(255,255,255,0.5); border-radius: 50%;
+      transform: translate(-50%, -50%); pointer-events: none; z-index: 7; display: none;
+    }
+    #msg-toast {
+      position: fixed; top: 22%; left: 50%; transform: translateX(-50%);
+      color: #fca5a5; font-size: 18px; font-weight: bold; letter-spacing: 2px;
+      text-shadow: 0 0 12px #000, 0 0 20px #dc2626;
+      z-index: 9; pointer-events: none; opacity: 0; transition: opacity 0.3s;
+    }
+
+    .overlay-screen {
+      position: fixed; inset: 0; z-index: 20;
+      background: radial-gradient(circle at center, rgba(25, 4, 4, 0.92), #020202 85%);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; padding: 30px;
+    }
+    .overlay-screen h1 {
+      font-size: clamp(32px, 5vw, 62px);
+      color: #dc2626;
+      letter-spacing: 6px;
+      text-shadow: 0 0 25px rgba(220, 38, 38, 0.6);
+      margin-bottom: 12px;
+    }
+    .overlay-screen p {
+      max-width: 640px; font-size: 15px; line-height: 1.7; color: #a3a3a3; margin-bottom: 24px;
+    }
+    .controls-card {
+      background: rgba(20, 20, 20, 0.85);
+      border: 1px solid rgba(255,255,255,0.12);
+      padding: 16px 26px; margin-bottom: 28px;
+      font-size: 13.5px; line-height: 1.9; color: #d4d4d4; text-align: left;
+    }
+    .controls-card span { color: #f87171; font-weight: bold; }
+    .btn-horror {
+      background: #7f1d1d; color: #fff; border: 1px solid #ef4444;
+      padding: 15px 40px; font-size: 17px; font-family: inherit;
+      letter-spacing: 3px; cursor: pointer; font-weight: bold;
+      box-shadow: 0 0 25px rgba(185, 28, 28, 0.45);
+      transition: transform 0.15s, background 0.2s;
+    }
+    .btn-horror:hover { background: #b91c1c; transform: scale(1.04); }
+    .hidden { display: none !important; }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+  <div id="game-container"></div>
+  <div class="scanlines"></div>
+  <div id="blood-overlay"></div>
+  <div class="crosshair" id="crosshair"></div>
+  <div id="msg-toast"></div>
+
+  <!-- CREEPY HUDBA DO HRY -->
+  <audio id="bg-music" src="https://videotourl.com/audio/1796244642267-0ce4e6d8-3574-4bea-b1ab-32e6e58e3922.mp3" loop preload="auto"></audio>
+
+  <!-- BODYCAM HUD -->
+  <div id="hud">
+    <div class="hud-row">
+      <div class="stats-box">
+        <div><span class="rec-dot"></span><span id="hud-level">LEVEL 1: PRÍZEMIE</span></div>
+        <div style="color:#fca5a5; margin-top:4px;">POISTKY K VÝCHODU: <b id="hud-fuses">0 / 3</b></div>
+        <div style="font-size:12px; color:#9ca3af;" id="hud-door-status">Únikové dvere sú zamknuté</div>
+      </div>
+      <div class="stats-box" style="text-align:right;">
+        <div>ZDRAVIE: <span id="hud-hp-txt">100%</span></div>
+        <div class="hp-bar-bg"><div id="hp-bar"></div></div>
+        <div style="margin-top:8px;">BATÉRIA: <span id="hud-bat-txt">100%</span></div>
+        <div class="bat-bar-bg"><div id="bat-bar"></div></div>
+      </div>
+    </div>
+    <div class="hud-row" style="font-size:12px; opacity:0.7;">
+      <div>[WASD] Chôdza &nbsp;|&nbsp; [MYŠ alebo ← → / Q E] Otáčanie &nbsp;|&nbsp; [SHIFT] Beh &nbsp;|&nbsp; [F] Baterka &nbsp;|&nbsp; [M] Hudba</div>
+      <div id="hud-clock">03:14:00 AM</div>
+    </div>
+  </div>
+
+  <!-- MENU -->
+  <div class="overlay-screen" id="screen-start">
+    <h1>DOM HRÔZY // 18+</h1>
+    <p>
+      Prebudil si sa uväznený v gigantickom opustenom dome plnom krvi a znetvorených mechanických monštier.
+      V každom poschodí musíš nájsť všetky <b>svietiace poistky</b>, odomknúť oceľové únikové dvere a prežiť.
+    </p>
+    <div class="controls-card">
+      <div><span>[W] [S] [A] [D]</span> — Pohyb po dome (chôdza / úkrok)</div>
+      <div><span>[MYŠ] alebo [←] [→] / [Q] [E]</span> — Plynulé otáčanie kamery</div>
+      <div><span>[SHIFT]</span> — Šprint (rýchly beh, ale láka monštrá!)</div>
+      <div><span>[F]</span> — Zapnúť / Vypnúť baterku</div>
+      <div><span>[KLIK DO OBRAZOVKY]</span> — Uzamkne myš pre neobmedzené 360° otáčanie</div>
+    </div>
+    <button class="btn-horror" id="btn-start">VSTÚPIŤ DO DOMU</button>
+  </div>
+
+  <!-- PRECHOD LEVELU -->
+  <div class="overlay-screen hidden" id="screen-next">
+    <h1 id="next-title">LEVEL DOKONČENÝ</h1>
+    <p id="next-desc">Prešiel si cez zamknuté dvere hlbšie do domu. Zvuky pod tebou sú ešte silnejšie...</p>
+    <button class="btn-horror" id="btn-next">POKRAČOVAŤ DO ĎALŠIEHO LEVELU</button>
+  </div>
+
+  <!-- GAME OVER -->
+  <div class="overlay-screen hidden" id="screen-dead">
+    <h1 style="color:#991b1b;">BOL SI ZABITÝ</h1>
+    <p>Kamera stratila signál. Roztrhané telo zostalo v tme opusteného domu.</p>
+    <button class="btn-horror" id="btn-retry">SKÚSIŤ LEVEL ZNOVA</button>
+  </div>
+
+  <!-- VÝHRA -->
+  <div class="overlay-screen hidden" id="screen-win">
+    <h1 style="color:#22c55e;">UNIKOL SI Z DOMU!</h1>
+    <p>Prežil si všetky 3 podlažia krvavého pekla a dostal si sa von do dažďa skôr, než ťa stihli roztrhať.</p>
+    <button class="btn-horror" id="btn-restart-all">HRAŤ OD ZAČIATKU</button>
+  </div>
+
+<script>
+(() => {
+  if (typeof THREE === 'undefined') {
+    document.body.innerHTML = '<div style="color:red;padding:40px;font-size:20px;">Chyba: Nepodarilo sa načítať 3D engine (Three.js). Skontroluj pripojenie na internet.</div>';
+    return;
+  }
+
+  // =========================================================
+  // 1. PROCEDURÁLNE TEXTÚRY (STENY, PODLAHA, KRV, ŽIARA)
+  // =========================================================
+  function makeCanvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    return [c, c.getContext('2d')];
+  }
+
+  function addGrimeNoise(g, w, h, amt = 32) {
+    const img = g.getImageData(0, 0, w, h);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const n = (Math.random() - 0.5) * amt;
+      d[i]   = Math.max(0, Math.min(255, d[i] + n));
+      d[i+1] = Math.max(0, Math.min(255, d[i+1] + n));
+      d[i+2] = Math.max(0, Math.min(255, d[i+2] + n));
+    }
+    g.putImageData(img, 0, 0);
+  }
+
+  function paintBlood(g, cx, cy, r, drips = 6) {
+    const grad = g.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, 'rgba(65, 2, 2, 0.96)');
+    grad.addColorStop(0.55, 'rgba(115, 6, 6, 0.88)');
+    grad.addColorStop(1, 'rgba(25, 0, 0, 0)');
+    g.fillStyle = grad;
+    g.beginPath();
+    for (let a = 0; a < Math.PI * 2; a += 0.35) {
+      const rr = r * (0.4 + Math.random() * 0.7);
+      const px = cx + Math.cos(a) * rr;
+      const py = cy + Math.sin(a) * rr;
+      if (a === 0) g.moveTo(px, py); else g.lineTo(px, py);
+    }
+    g.closePath();
+    g.fill();
+
+    for (let i = 0; i < drips; i++) {
+      const dx = cx + (Math.random() - 0.5) * r * 1.1;
+      const dy = cy;
+      const len = r * (0.7 + Math.random() * 2.2);
+      const w = 2 + Math.random() * 4;
+      const dg = g.createLinearGradient(dx, dy, dx, dy + len);
+      dg.addColorStop(0, '#500303');
+      dg.addColorStop(0.8, '#8a0808');
+      dg.addColorStop(1, '#1e0101');
+      g.fillStyle = dg;
+      g.fillRect(dx, dy, w, len);
+    }
+  }
+
+  function buildGlowTexture(rgbStr) {
+    const [c, g] = makeCanvas(64, 64);
+    const grad = g.createRadialGradient(32, 32, 1, 32, 32, 32);
+    grad.addColorStop(0, `rgba(${rgbStr}, 1)`);
+    grad.addColorStop(0.35, `rgba(${rgbStr}, 0.45)`);
+    grad.addColorStop(1, `rgba(${rgbStr}, 0)`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  }
+
+  function buildWallTextures(isBloody, isBasement) {
+    const [c, g] = makeCanvas(512, 512);
+    g.fillStyle = isBasement ? '#181a1b' : '#29221b';
+    g.fillRect(0, 0, 512, 512);
+
+    if (isBasement) {
+      g.strokeStyle = 'rgba(0,0,0,0.65)';
+      g.lineWidth = 3;
+      for (let y = 0; y < 512; y += 64) {
+        for (let x = 0; x < 512; x += 128) {
+          const off = (y / 64) % 2 === 0 ? 0 : 64;
+          g.fillStyle = `rgb(${26 + Math.random()*12}, ${27 + Math.random()*10}, ${28 + Math.random()*10})`;
+          g.fillRect(x + off, y, 126, 62);
+          g.strokeRect(x + off, y, 126, 62);
+        }
+      }
+    } else {
+      for (let x = 0; x < 512; x += 42) {
+        g.fillStyle = 'rgba(0,0,0,0.22)';
+        g.fillRect(x, 0, 18, 512);
+      }
+      g.fillStyle = '#16110b';
+      g.fillRect(0, 360, 512, 152);
+      g.fillStyle = '#090604';
+      g.fillRect(0, 356, 512, 8);
+    }
+
+    for (let i = 0; i < 16; i++) {
+      const mx = Math.random() * 512, my = Math.random() * 512, mr = 35 + Math.random() * 85;
+      const mg = g.createRadialGradient(mx, my, 2, mx, my, mr);
+      mg.addColorStop(0, 'rgba(6, 9, 4, 0.72)');
+      mg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      g.fillStyle = mg;
+      g.beginPath(); g.arc(mx, my, mr, 0, Math.PI * 2); g.fill();
+    }
+
+    addGrimeNoise(g, 512, 512, 34);
+
+    if (isBloody) {
+      paintBlood(g, 160, 210, 65, 8);
+      paintBlood(g, 370, 180, 50, 7);
+      g.strokeStyle = 'rgba(95, 4, 4, 0.85)';
+      g.lineWidth = 4;
+      g.beginPath();
+      g.moveTo(110, 120); g.lineTo(175, 165);
+      g.moveTo(125, 110); g.lineTo(190, 155);
+      g.moveTo(140, 102); g.lineTo(205, 147);
+      g.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  function buildFloorTextures(bloodCount, isFlooded) {
+    const [c, g] = makeCanvas(512, 512);
+    g.fillStyle = isFlooded ? '#0d0d10' : '#1e150e';
+    g.fillRect(0, 0, 512, 512);
+
+    const planks = 8;
+    const pw = 512 / planks;
+    for (let i = 0; i < planks; i++) {
+      const x = i * pw;
+      const v = 18 + Math.random() * 14;
+      g.fillStyle = isFlooded ? `rgb(${v*0.7}, ${v*0.65}, ${v*0.75})` : `rgb(${v+14}, ${v+3}, ${v-4})`;
+      g.fillRect(x + 2, 0, pw - 4, 512);
+      g.fillStyle = '#040302';
+      g.fillRect(x, 0, 3, 512);
+      g.fillRect(x, Math.random() * 512, pw, 3);
+    }
+    addGrimeNoise(g, 512, 512, 26);
+
+    for (let i = 0; i < bloodCount; i++) {
+      paintBlood(g, 70 + Math.random()*370, 70 + Math.random()*370, 35 + Math.random()*70, 0);
+    }
+    if (isFlooded) {
+      g.fillStyle = 'rgba(40, 3, 5, 0.35)';
+      g.fillRect(0, 0, 512, 512);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  function buildMonsterSkinTexture(baseColor, bloodHeavy) {
+    const [c, g] = makeCanvas(256, 256);
+    g.fillStyle = baseColor;
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 400; i++) {
+      g.strokeStyle = Math.random() > 0.5 ? 'rgba(0,0,0,0.55)' : 'rgba(60,40,30,0.35)';
+      g.lineWidth = 1 + Math.random() * 2;
+      const x = Math.random() * 256, y = Math.random() * 256;
+      g.beginPath(); g.moveTo(x, y);
+      g.lineTo(x + (Math.random()-0.5)*18, y + (Math.random()-0.5)*18);
+      g.stroke();
+    }
+    addGrimeNoise(g, 256, 256, 40);
+    const splats = bloodHeavy ? 10 : 5;
+    for (let i = 0; i < splats; i++) {
+      paintBlood(g, Math.random()*256, Math.random()*256, 16 + Math.random()*35, 3);
+    }
+    return new THREE.CanvasTexture(c);
+  }
+
+  const texWallClean   = buildWallTextures(false, false);
+  const texWallBlood   = buildWallTextures(true, false);
+  const texWallBase    = buildWallTextures(true, true);
+  const texFloorNormal = buildFloorTextures(2, false);
+  const texFloorBlood  = buildFloorTextures(6, false);
+  const texFloorFlood  = buildFloorTextures(7, true);
+  const texFleshBear   = buildMonsterSkinTexture('#2b1e15', true);
+  const texFleshRabbit = buildMonsterSkinTexture('#1c1f2b', true);
+  const texFleshDoll   = buildMonsterSkinTexture('#8c857e', true);
+
+  const glowRedTex  = buildGlowTexture('255, 30, 30');
+  const glowCyanTex = buildGlowTexture('56, 189, 248');
+
+  // =========================================================
+  // 2. ZLÚČENIE GEOMETRIE PRE 0% LAG
+  // =========================================================
+  function mergeGeometries(geoms) {
+    if (geoms.length === 0) return null;
+    let totalVerts = 0, totalIdx = 0;
+    for (const g of geoms) {
+      totalVerts += g.attributes.position.count;
+      totalIdx += g.index ? g.index.count : g.attributes.position.count;
+    }
+    const pos = new Float32Array(totalVerts * 3);
+    const norm = new Float32Array(totalVerts * 3);
+    const uv = new Float32Array(totalVerts * 2);
+    const idx = new Uint32Array(totalIdx);
+
+    let vOff = 0, iOff = 0;
+    for (const g of geoms) {
+      pos.set(g.attributes.position.array, vOff * 3);
+      norm.set(g.attributes.normal.array, vOff * 3);
+      uv.set(g.attributes.uv.array, vOff * 2);
+      const vCount = g.attributes.position.count;
+      if (g.index) {
+        const gi = g.index.array;
+        for (let i = 0; i < gi.length; i++) idx[iOff + i] = gi[i] + vOff;
+        iOff += gi.length;
+      } else {
+        for (let i = 0; i < vCount; i++) idx[iOff + i] = vOff + i;
+        iOff += vCount;
+      }
+      vOff += vCount;
+      g.dispose();
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    merged.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+    merged.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    merged.setIndex(new THREE.BufferAttribute(idx, 1));
+    return merged;
+  }
+
+  // =========================================================
+  // 3. HROZOSTRAŠNÉ 3D MONŠTRÁ (S ŽIARIACIMI OČAMI BEZ LAGU)
+  // =========================================================
+  function createTerrifyingMonster(type) {
+    const root = new THREE.Group();
+
+    const matSkin = new THREE.MeshPhongMaterial({
+      map: type === 0 ? texFleshBear : type === 1 ? texFleshRabbit : texFleshDoll,
+      shininess: 18
+    });
+    const matMetal = new THREE.MeshPhongMaterial({
+      color: 0x323238, shininess: 65, specular: 0x666666
+    });
+    const matBlood = new THREE.MeshPhongMaterial({
+      color: 0x690404, shininess: 95, specular: 0x881111
+    });
+    const matTooth = new THREE.MeshPhongMaterial({
+      color: 0xc2bcb0, shininess: 35
+    });
+    const matEyeGlow = new THREE.MeshBasicMaterial({
+      color: type === 2 ? 0xffffff : 0xff2222
+    });
+    const matBlack = new THREE.MeshBasicMaterial({ color: 0x020202 });
+
+    // Nohy
+    for (let side of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 1.15, 7), matSkin);
+      leg.position.set(side * 0.24, 0.58, 0);
+      root.add(leg);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.15, 5), matMetal);
+      rod.position.set(side * 0.24, 0.58, 0.08);
+      root.add(rod);
+    }
+
+    // Trup s dierou a kovovými rebrami
+    const torso = new THREE.Mesh(
+      type === 2 ? new THREE.CylinderGeometry(0.22, 0.42, 1.35, 9) : new THREE.BoxGeometry(0.74, 1.05, 0.44),
+      matSkin
+    );
+    torso.position.set(0, 1.62, 0);
+    torso.rotation.x = 0.12;
+    root.add(torso);
+
+    const chestHole = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.58, 0.14), matBlood);
+    chestHole.position.set(0, 1.65, 0.2);
+    root.add(chestHole);
+    for (let ry = 1.44; ry <= 1.86; ry += 0.13) {
+      const rib = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.48, 5), matMetal);
+      rib.rotation.z = Math.PI / 2;
+      rib.position.set(0, ry, 0.25);
+      root.add(rib);
+    }
+
+    // Dlhé znetvorené ruky s pazúrmi
+    const arms = [];
+    for (let side of [-1, 1]) {
+      const armGrp = new THREE.Group();
+      armGrp.position.set(side * 0.46, 2.02, 0.05);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.07, 0.72, 6), matSkin);
+      upper.position.set(0, -0.32, 0.08);
+      upper.rotation.x = -0.35;
+      armGrp.add(upper);
+
+      const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.75, 6), matMetal);
+      lower.position.set(0, -0.82, 0.35);
+      lower.rotation.x = -0.85;
+      armGrp.add(lower);
+
+      for (let c = -1; c <= 1; c++) {
+        const claw = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.28, 4), matBlood);
+        claw.position.set(c * 0.05, -1.12, 0.65);
+        claw.rotation.x = Math.PI * 0.7;
+        armGrp.add(claw);
+      }
+      root.add(armGrp);
+      arms.push(armGrp);
+    }
+
+    // === HLAVA ===
+    const headGrp = new THREE.Group();
+    headGrp.position.set(0, 2.25, 0.14);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.28, 7), matMetal);
+    neck.position.set(0, -0.05, 0);
+    headGrp.add(neck);
+
+    const cranium = new THREE.Mesh(
+      type === 2 ? new THREE.SphereGeometry(0.28, 10, 10) : new THREE.BoxGeometry(0.56, 0.46, 0.5),
+      matSkin
+    );
+    cranium.position.set(0, 0.28, 0.04);
+    headGrp.add(cranium);
+
+    if (type === 0) {
+      const earL = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.08, 8), matSkin);
+      earL.rotation.x = Math.PI/2; earL.position.set(-0.28, 0.56, 0);
+      headGrp.add(earL);
+      const wireR = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.22, 4), matMetal);
+      wireR.position.set(0.25, 0.56, 0); wireR.rotation.z = -0.4;
+      headGrp.add(wireR);
+      const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.14, 0.25, 8), matBlack);
+      hat.position.set(-0.04, 0.62, 0); hat.rotation.z = 0.18;
+      headGrp.add(hat);
+    } else if (type === 1) {
+      for (let s of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.07), matSkin);
+        ear.position.set(s * 0.18, 0.72, 0);
+        ear.rotation.z = s * -0.18;
+        if (s === 1) ear.rotation.x = 0.45;
+        headGrp.add(ear);
+      }
+      const endoFace = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.24, 0.15), matMetal);
+      endoFace.position.set(0, 0.28, 0.25);
+      headGrp.add(endoFace);
+    }
+
+    // Očné jamky + haló žiara viditeľná v tme
+    for (let side of [-1, 1]) {
+      const socket = new THREE.Mesh(new THREE.SphereGeometry(0.095, 7, 7), matBlack);
+      socket.position.set(side * 0.14, 0.32, 0.26);
+      headGrp.add(socket);
+
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.028, 5, 5), matEyeGlow);
+      pupil.position.set(side * 0.14, 0.32, 0.34);
+      headGrp.add(pupil);
+
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowRedTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+      }));
+      halo.scale.set(0.45, 0.45, 1);
+      halo.position.set(side * 0.14, 0.32, 0.38);
+      headGrp.add(halo);
+    }
+
+    // Sánka so zubami
+    const jawGrp = new THREE.Group();
+    jawGrp.position.set(0, 0.1, 0.12);
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.38), matSkin);
+    jaw.position.set(0, -0.08, 0.08);
+    jawGrp.add(jaw);
+
+    const innerMouth = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.16, 0.3), matBlood);
+    innerMouth.position.set(0, 0.0, 0.1);
+    jawGrp.add(innerMouth);
+
+    for (let tx = -0.14; tx <= 0.14; tx += 0.056) {
+      const tTop = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.1, 4), matTooth);
+      tTop.rotation.x = Math.PI;
+      tTop.position.set(tx, 0.08, 0.26);
+      jawGrp.add(tTop);
+
+      const tBot = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.1, 4), matBlood);
+      tBot.position.set(tx + 0.015, -0.02, 0.26);
+      jawGrp.add(tBot);
+    }
+    headGrp.add(jawGrp);
+
+    root.add(headGrp);
+    root.userData = { headGrp, jawGrp, arms };
+    return root;
+  }
+
+  // =========================================================
+  // 4. GENERÁTOR GIGANTICKÉHO BARÁKU
+  // =========================================================
+  const CELL = 4.0;
+  const WALL_H = 3.8;
+
+  function generateMansionGrid(size, roomCount) {
+    const grid = Array.from({ length: size }, () => Array(size).fill(1));
+    const rooms = [];
+
+    for (let r = 0; r < roomCount; r++) {
+      const rw = 2 + Math.floor(Math.random() * 3);
+      const rh = 2 + Math.floor(Math.random() * 3);
+      const rx = 1 + Math.floor(Math.random() * (size - rw - 2));
+      const ry = 1 + Math.floor(Math.random() * (size - rh - 2));
+      for (let y = ry; y < ry + rh; y++) {
+        for (let x = rx; x < rx + rw; x++) grid[y][x] = 0;
+      }
+      rooms.push({ cx: Math.floor(rx + rw / 2), cy: Math.floor(ry + rh / 2) });
+    }
+
+    for (let i = 1; i < rooms.length; i++) {
+      let { cx: x1, cy: y1 } = rooms[i - 1];
+      const { cx: x2, cy: y2 } = rooms[i];
+      while (x1 !== x2) { grid[y1][x1] = 0; x1 += x1 < x2 ? 1 : -1; }
+      while (y1 !== y2) { grid[y1][x1] = 0; y1 += y1 < y2 ? 1 : -1; }
+      grid[y2][x2] = 0;
+    }
+
+    for (let i = 0; i < Math.floor(roomCount / 2); i++) {
+      const a = rooms[Math.floor(Math.random() * rooms.length)];
+      const b = rooms[Math.floor(Math.random() * rooms.length)];
+      let x = a.cx, y = a.cy;
+      while (x !== b.cx) { grid[y][x] = 0; x += x < b.cx ? 1 : -1; }
+      while (y !== b.cy) { grid[y][x] = 0; y += y < b.cy ? 1 : -1; }
+    }
+
+    return { grid, rooms };
+  }
+
+  function bfsDistances(grid, startX, startY) {
+    const h = grid.length, w = grid[0].length;
+    const dist = Array.from({ length: h }, () => Array(w).fill(-1));
+    const q = [[startX, startY]];
+    dist[startY][startX] = 0;
+    let head = 0;
+    const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+    while (head < q.length) {
+      const [cx, cy] = q[head++];
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx, ny = cy + dy;
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && grid[ny][nx] === 0 && dist[ny][nx] === -1) {
+          dist[ny][nx] = dist[cy][cx] + 1;
+          q.push([nx, ny]);
+        }
+      }
+    }
+    return dist;
+  }
+
+  function nextStepTowards(grid, sx, sy, tx, ty) {
+    if (sx === tx && sy === ty) return [sx, sy];
+    const h = grid.length, w = grid[0].length;
+    const visited = Array.from({ length: h }, () => Array(w).fill(false));
+    const parent = Array.from({ length: h }, () => Array(w).fill(null));
+    const q = [[sx, sy]];
+    visited[sy][sx] = true;
+    let head = 0;
+    const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+    let found = false;
+    while (head < q.length) {
+      const [cx, cy] = q[head++];
+      if (cx === tx && cy === ty) { found = true; break; }
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx, ny = cy + dy;
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && grid[ny][nx] === 0 && !visited[ny][nx]) {
+          visited[ny][nx] = true;
+          parent[ny][nx] = [cx, cy];
+          q.push([nx, ny]);
+        }
+      }
+    }
+    if (!found) return [sx, sy];
+    let cur = [tx, ty];
+    while (parent[cur[1]][cur[0]]) {
+      const p = parent[cur[1]][cur[0]];
+      if (p[0] === sx && p[1] === sy) return cur;
+      cur = p;
+    }
+    return [sx, sy];
+  }
+
+  // =========================================================
+  // 5. WEBGL ENGINE A OPTIMALIZOVANÉ SVETLO (0% LAG)
+  // =========================================================
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = false; // Vypnuté ťažké tiene pre 100% plynulosť pri otáčaní
+  document.getElementById('game-container').appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x010102);
+  scene.fog = new THREE.FogExp2(0x020203, 0.09);
+
+  const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.1, 42);
+  camera.rotation.order = 'YXZ';
+
+  // Len 3 ľahké svetlá v celej scéne = nulový lag!
+  const ambient = new THREE.AmbientLight(0x161318, 0.65);
+  scene.add(ambient);
+
+  const flashlight = new THREE.SpotLight(0xfff5e0, 4.1, 26, Math.PI / 4.6, 0.55, 1.35);
+  scene.add(flashlight);
+  scene.add(flashlight.target);
+
+  const exitLight = new THREE.PointLight(0xdc2626, 2.2, 13);
+  scene.add(exitLight);
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  const LEVELS = [
+    { name: 'LEVEL 1: PRÍZEMIE ROZPADNUTÉHO SÍDLA', size: 15, rooms: 9,  fuses: 3, monsters: 2, basement: false, speed: 2.3 },
+    { name: 'LEVEL 2: POSCHODIE MÄSIARSTVA',       size: 19, rooms: 13, fuses: 4, monsters: 3, basement: false, speed: 2.7 },
+    { name: 'LEVEL 3: GIGANTICKÁ KRVAVÁ PIVNICA',  size: 23, rooms: 17, fuses: 5, monsters: 4, basement: true,  speed: 3.15 }
+  ];
+
+  let currentLevelIdx = 0;
+  let levelGroup = null;
+  let levelGrid = null;
+  let levelExitCell = null;
+  let exitDoorMesh = null;
+  let collectibles = [];
+  let monsters = [];
+
+  const gameState = {
+    playing: false,
+    hp: 100,
+    battery: 100,
+    fusesCollected: 0,
+    fusesNeeded: 3,
+    flashlightOn: true,
+    yaw: 0,
+    pitch: 0,
+    bob: 0,
+    hurtCooldown: 0,
+    scareShake: 0
+  };
+
+  function showToast(txt) {
+    const el = document.getElementById('msg-toast');
+    el.textContent = txt;
+    el.style.opacity = '1';
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.style.opacity = '0'; }, 2600);
+  }
+
+  function buildLevel(idx) {
+    if (levelGroup) {
+      scene.remove(levelGroup);
+      levelGroup.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    }
+    levelGroup = new THREE.Group();
+    collectibles = [];
+    monsters = [];
+
+    const cfg = LEVELS[idx];
+    const { grid, rooms } = generateMansionGrid(cfg.size, cfg.rooms);
+    levelGrid = grid;
+
+    const startRoom = rooms[0];
+    camera.position.set(startRoom.cx * CELL, 1.65, startRoom.cy * CELL);
+
+    // Natočenie hráča na štarte priamo do voľného priestoru (nie do steny)
+    let startYaw = 0;
+    for (const [dx, dz] of [[0,-1],[1,0],[0,1],[-1,0]]) {
+      const nx = startRoom.cx + dx, nz = startRoom.cy + dz;
+      if (grid[nz] && grid[nz][nx] === 0) {
+        startYaw = Math.atan2(-dx, -dz);
+        break;
+      }
+    }
+    gameState.yaw = startYaw;
+    gameState.pitch = 0;
+    gameState.fusesCollected = 0;
+    gameState.fusesNeeded = cfg.fuses;
+    gameState.battery = Math.min(100, gameState.battery + 35);
+
+    const distMap = bfsDistances(grid, startRoom.cx, startRoom.cy);
+    const openCells = [];
+    for (let y = 0; y < cfg.size; y++) {
+      for (let x = 0; x < cfg.size; x++) {
+        if (grid[y][x] === 0 && distMap[y][x] > 0) openCells.push({ x, y, d: distMap[y][x] });
+      }
+    }
+    openCells.sort((a, b) => b.d - a.d);
+
+    const exitCell = openCells[0];
+    levelExitCell = exitCell;
+
+    const wallsCleanGeoms = [], wallsBloodGeoms = [], floorGeoms = [], ceilGeoms = [], propGeoms = [];
+    const boxUnit = new THREE.BoxGeometry(CELL, WALL_H, CELL);
+    const planeUnit = new THREE.PlaneGeometry(CELL, CELL);
+    const propBox = new THREE.BoxGeometry(1.1, 0.85, 0.9);
+
+    for (let y = 0; y < cfg.size; y++) {
+      for (let x = 0; x < cfg.size; x++) {
+        const wx = x * CELL, wz = y * CELL;
+        if (grid[y][x] === 1) {
+          let visible = false;
+          for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+            const nx = x + dx, ny = y + dy;
+            if (nx >= 0 && nx < cfg.size && ny >= 0 && ny < cfg.size && grid[ny][nx] === 0) {
+              visible = true; break;
+            }
+          }
+          if (!visible) continue;
+          const wg = boxUnit.clone();
+          wg.translate(wx, WALL_H / 2, wz);
+          if (Math.random() < 0.34) wallsBloodGeoms.push(wg);
+          else wallsCleanGeoms.push(wg);
+        } else {
+          const fg = planeUnit.clone();
+          fg.rotateX(-Math.PI / 2);
+          fg.translate(wx, 0, wz);
+          floorGeoms.push(fg);
+
+          const cg = planeUnit.clone();
+          cg.rotateX(Math.PI / 2);
+          cg.translate(wx, WALL_H, wz);
+          ceilGeoms.push(cg);
+
+          if (distMap[y][x] > 2 && !(x === exitCell.x && y === exitCell.y) && Math.random() < 0.055) {
+            const pg = propBox.clone();
+            pg.rotateY(Math.random() * Math.PI);
+            pg.translate(wx + (Math.random()-0.5)*1.2, 0.42, wz + (Math.random()-0.5)*1.2);
+            propGeoms.push(pg);
+          }
+        }
+      }
+    }
+
+    const matWallClean = new THREE.MeshPhongMaterial({
+      map: cfg.basement ? texWallBase : texWallClean, shininess: 6
+    });
+    const matWallBlood = new THREE.MeshPhongMaterial({
+      map: cfg.basement ? texWallBase : texWallBlood, shininess: 35, specular: 0x550505
+    });
+    const matFloor = new THREE.MeshPhongMaterial({
+      map: cfg.basement ? texFloorFlood : texFloorBlood,
+      shininess: cfg.basement ? 75 : 28, specular: cfg.basement ? 0x441111 : 0x220808
+    });
+    const matCeil = new THREE.MeshPhongMaterial({ color: 0x0b0908, shininess: 4 });
+    const matProp = new THREE.MeshPhongMaterial({ color: 0x1a130d, shininess: 8 });
+
+    const addMerged = (geoms, mat) => {
+      const mGeo = mergeGeometries(geoms);
+      if (!mGeo) return;
+      levelGroup.add(new THREE.Mesh(mGeo, mat));
+    };
+
+    addMerged(wallsCleanGeoms, matWallClean);
+    addMerged(wallsBloodGeoms, matWallBlood);
+    addMerged(floorGeoms, matFloor);
+    addMerged(ceilGeoms, matCeil);
+    addMerged(propGeoms, matProp);
+
+    // Oceľové Únikové Dvere
+    exitDoorMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 3.1, 0.35),
+      new THREE.MeshPhongMaterial({ color: 0x2a2a30, shininess: 55 })
+    );
+    exitDoorMesh.position.set(exitCell.x * CELL, 1.55, exitCell.y * CELL);
+    levelGroup.add(exitDoorMesh);
+
+    exitLight.color.setHex(0xdc2626);
+    exitLight.position.set(exitCell.x * CELL, 3.1, exitCell.y * CELL);
+
+    // Poistky (bez ťažkých svetiel -> len žiarivý Sprite efekt)
+    const step = Math.floor(openCells.length / (cfg.fuses + 1));
+    for (let i = 0; i < cfg.fuses; i++) {
+      const cell = openCells[Math.min(openCells.length - 1, 2 + i * step)];
+      const grp = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.14, 0.55, 8),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      );
+      grp.add(body);
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowCyanTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+      }));
+      halo.scale.set(1.8, 1.8, 1);
+      grp.add(halo);
+      grp.position.set(cell.x * CELL, 0.85, cell.y * CELL);
+      levelGroup.add(grp);
+      collectibles.push({ type: 'fuse', mesh: grp, picked: false });
+    }
+
+    // Batérie a Lekárničky
+    for (let i = 0; i < 3; i++) {
+      const cell = openCells[Math.floor(Math.random() * openCells.length)];
+      const isMed = i === 0;
+      const grp = new THREE.Group();
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(0.32, 0.25, 0.32),
+        new THREE.MeshBasicMaterial({ color: isMed ? 0xef4444 : 0xfacc15 })
+      );
+      grp.add(box);
+      grp.position.set(cell.x * CELL, 0.45, cell.y * CELL);
+      levelGroup.add(grp);
+      collectibles.push({ type: isMed ? 'medkit' : 'battery', mesh: grp, picked: false });
+    }
+
+    // Spawn Monštier
+    for (let m = 0; m < cfg.monsters; m++) {
+      const spawnCell = openCells[Math.min(openCells.length - 1, 1 + m * 6)];
+      const mType = (m + idx) % 3;
+      const mesh = createTerrifyingMonster(mType);
+      mesh.position.set(spawnCell.x * CELL, 0, spawnCell.y * CELL);
+      levelGroup.add(mesh);
+      monsters.push({
+        type: mType,
+        mesh,
+        speed: cfg.speed + (mType === 1 ? 0.35 : 0),
+        targetX: spawnCell.x,
+        targetY: spawnCell.y,
+        repathTimer: Math.random() * 0.4,
+        aggro: false,
+        twitchPhase: Math.random() * 10
+      });
+    }
+
+    scene.add(levelGroup);
+    updateHUD();
+    showToast(`${cfg.name} — NÁJDI ${cfg.fuses} POISTKY!`);
+  }
+
+  function updateHUD() {
+    const cfg = LEVELS[currentLevelIdx];
+    document.getElementById('hud-level').textContent = cfg.name;
+    document.getElementById('hud-fuses').textContent = `${gameState.fusesCollected} / ${gameState.fusesNeeded}`;
+    document.getElementById('hud-door-status').textContent =
+      gameState.fusesCollected >= gameState.fusesNeeded
+        ? 'VÝCHOD ODOMKNUTÝ! (Hľadaj zelené svetlo)'
+        : 'Únikové dvere sú zamknuté';
+    document.getElementById('hud-door-status').style.color =
+      gameState.fusesCollected >= gameState.fusesNeeded ? '#4ade80' : '#9ca3af';
+
+    document.getElementById('hud-hp-txt').textContent = `${Math.max(0, Math.round(gameState.hp))}%`;
+    document.getElementById('hp-bar').style.width = `${Math.max(0, gameState.hp)}%`;
+    document.getElementById('hud-bat-txt').textContent = `${Math.round(gameState.battery)}%`;
+    document.getElementById('bat-bar').style.width = `${gameState.battery}%`;
+  }
+
+  // =========================================================
+  // 6. ZVUKY + HUDBA
+  // =========================================================
+  const bgMusic = document.getElementById('bg-music');
+  let audioCtx = null;
+  let stepTimer = 0;
+  let heartbeatTimer = 0;
+
+  function initSFX() {
+    if (!audioCtx) {
+      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){}
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    bgMusic.volume = 0.6;
+    bgMusic.play().catch(() => {});
+  }
+
+  function playTone(freq, endFreq, dur, type = 'triangle', vol = 0.12) {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(18, endFreq), t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(g); g.connect(audioCtx.destination);
+    osc.start(t); osc.stop(t + dur + 0.02);
+  }
+
+  function playJumpScareSFX() {
+    playTone(170, 320, 0.5, 'sawtooth', 0.22);
+    playTone(230, 140, 0.55, 'square', 0.16);
+    playTone(65, 25, 0.7, 'triangle', 0.28);
+  }
+
+  // =========================================================
+  // 7. OPRAVENÉ PLYNULÉ OTÁČANIE MYŠOU (Z AKTUÁLNEHO UHLA KAMERY)
+  // =========================================================
+  const keys = {};
+  let pointerLocked = false;
+  let skipMouseFrames = 0;
+  let hasMousePos = false;
+  let lastClientX = 0, lastClientY = 0;
+  let cursorNormX = 0.5;
+
+  window.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+    if (!gameState.playing) return;
+    if (e.code === 'KeyF') {
+      gameState.flashlightOn = !gameState.flashlightOn;
+      playTone(650, 200, 0.05, 'square', 0.06);
+    }
+    if (e.code === 'KeyM') {
+      bgMusic.muted = !bgMusic.muted;
+      showToast(bgMusic.muted ? 'HUDBA STLUMENÁ' : 'HUDBA ZAPNUTÁ');
+    }
+  });
+  window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+  renderer.domElement.addEventListener('mousedown', () => {
+    if (!gameState.playing) return;
+    initSFX();
+    if (!pointerLocked && renderer.domElement.requestPointerLock) {
+      try { renderer.domElement.requestPointerLock(); } catch(err){}
+    }
+  });
+
+  document.addEventListener('pointerlockchange', () => {
+    pointerLocked = document.pointerLockElement === renderer.domElement;
+    // Ignoruj prvé 2 snímky po zamknutí/odomknutí myši, aby kamera neskočila!
+    skipMouseFrames = 2;
+    hasMousePos = false;
+  });
+
+  window.addEventListener('mouseenter', () => { hasMousePos = false; });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!gameState.playing) return;
+    cursorNormX = e.clientX / Math.max(1, window.innerWidth);
+
+    if (skipMouseFrames > 0) {
+      skipMouseFrames--;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+      hasMousePos = true;
+      return;
+    }
+
+    if (pointerLocked) {
+      const dx = e.movementX || 0;
+      const dy = e.movementY || 0;
+      // Ochrana pred skokmi pri vysokom DPI myši
+      if (Math.abs(dx) > 120 || Math.abs(dy) > 120) return;
+      gameState.yaw   -= dx * 0.0023;
+      gameState.pitch -= dy * 0.0019;
+    } else {
+      // Otáčanie vždy plynulo pokračuje z aktuálneho uhla kamery (aj bez držania tlačidla!)
+      if (!hasMousePos) {
+        lastClientX = e.clientX;
+        lastClientY = e.clientY;
+        hasMousePos = true;
+        return;
+      }
+      let dx = e.clientX - lastClientX;
+      let dy = e.clientY - lastClientY;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+      dx = Math.max(-75, Math.min(75, dx));
+      dy = Math.max(-75, Math.min(75, dy));
+      gameState.yaw   -= dx * 0.0042;
+      gameState.pitch -= dy * 0.0032;
+    }
+
+    gameState.pitch = Math.max(-1.1, Math.min(1.1, gameState.pitch));
+  });
+
+  function isBlocked(wx, wz, radius = 0.55) {
+    const cfg = LEVELS[currentLevelIdx];
+    const checks = [
+      [wx - radius, wz - radius], [wx + radius, wz - radius],
+      [wx - radius, wz + radius], [wx + radius, wz + radius]
+    ];
+    for (const [cx, cz] of checks) {
+      const gx = Math.round(cx / CELL);
+      const gz = Math.round(cz / CELL);
+      if (gx < 0 || gx >= cfg.size || gz < 0 || gz >= cfg.size) return true;
+      if (levelGrid[gz][gx] === 1) return true;
+    }
+    return false;
+  }
+
+  // =========================================================
+  // 8. HERNÁ SLUČKA
+  // =========================================================
+  const screenStart  = document.getElementById('screen-start');
+  const screenNext   = document.getElementById('screen-next');
+  const screenDead   = document.getElementById('screen-dead');
+  const screenWin    = document.getElementById('screen-win');
+  const hudEl        = document.getElementById('hud');
+  const crosshairEl  = document.getElementById('crosshair');
+  const bloodOverlay = document.getElementById('blood-overlay');
+
+  function startGame(lvlIdx) {
+    currentLevelIdx = lvlIdx;
+    gameState.hp = 100;
+    gameState.battery = 100;
+    gameState.playing = true;
+    skipMouseFrames = 2;
+    hasMousePos = false;
+    screenStart.classList.add('hidden');
+    screenNext.classList.add('hidden');
+    screenDead.classList.add('hidden');
+    screenWin.classList.add('hidden');
+    hudEl.style.display = 'flex';
+    crosshairEl.style.display = 'block';
+    initSFX();
+    buildLevel(currentLevelIdx);
+    if (renderer.domElement.requestPointerLock) {
+      try { renderer.domElement.requestPointerLock(); } catch(e){}
+    }
+  }
+
+  document.getElementById('btn-start').onclick = () => startGame(0);
+  document.getElementById('btn-next').onclick = () => startGame(currentLevelIdx + 1);
+  document.getElementById('btn-retry').onclick = () => startGame(currentLevelIdx);
+  document.getElementById('btn-restart-all').onclick = () => startGame(0);
+
+  let sec = 0;
+  setInterval(() => {
+    sec = (sec + 1) % 60;
+    document.getElementById('hud-clock').textContent = `03:14:${String(sec).padStart(2,'0')} AM`;
+  }, 1000);
+
+  let lastTime = performance.now();
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    if (!gameState.playing) {
+      renderer.render(scene, camera);
+      return;
+    }
+
+    const cfg = LEVELS[currentLevelIdx];
+
+    // Klávesnicové otáčanie + plynulé dotáčanie pri kraji obrazovky (ak nie je zamknutá myš)
+    const turnSpeed = 2.5;
+    if (keys['ArrowLeft'] || keys['KeyQ'])  gameState.yaw += turnSpeed * dt;
+    if (keys['ArrowRight'] || keys['KeyE']) gameState.yaw -= turnSpeed * dt;
+    if (!pointerLocked) {
+      if (cursorNormX < 0.06) gameState.yaw += 1.9 * dt;
+      else if (cursorNormX > 0.94) gameState.yaw -= 1.9 * dt;
+    }
+
+    // Chôdza a beh
+    let fwd = 0, strafe = 0;
+    if (keys['KeyW'] || keys['ArrowUp'])    fwd += 1;
+    if (keys['KeyS'] || keys['ArrowDown'])  fwd -= 1;
+    if (keys['KeyA']) strafe -= 1;
+    if (keys['KeyD']) strafe += 1;
+
+    const running = (keys['ShiftLeft'] || keys['ShiftRight']) && fwd !== 0;
+    const moveSpeed = running ? 6.8 : 4.2;
+
+    if (fwd !== 0 || strafe !== 0) {
+      const len = Math.hypot(fwd, strafe);
+      const nf = fwd / len, ns = strafe / len;
+      const sinY = Math.sin(gameState.yaw), cosY = Math.cos(gameState.yaw);
+      const vx = (-sinY * nf + cosY * ns) * moveSpeed * dt;
+      const vz = (-cosY * nf - sinY * ns) * moveSpeed * dt;
+
+      if (!isBlocked(camera.position.x + vx, camera.position.z)) camera.position.x += vx;
+      if (!isBlocked(camera.position.x, camera.position.z + vz)) camera.position.z += vz;
+
+      const bobFreq = running ? 13 : 8.5;
+      gameState.bob += dt * bobFreq;
+      stepTimer += dt * bobFreq;
+      if (stepTimer >= Math.PI) {
+        stepTimer -= Math.PI;
+        playTone(cfg.basement ? 140 : 85, 32, 0.11, 'triangle', running ? 0.14 : 0.08);
+      }
+    }
+
+    if (gameState.scareShake > 0) gameState.scareShake -= dt;
+    const shakeX = gameState.scareShake > 0 ? (Math.random()-0.5)*0.12 : 0;
+    const shakeY = gameState.scareShake > 0 ? (Math.random()-0.5)*0.12 : 0;
+
+    camera.position.y = 1.65 + Math.sin(gameState.bob) * (running ? 0.08 : 0.04) + shakeY;
+    camera.rotation.y = gameState.yaw + shakeX;
+    camera.rotation.x = gameState.pitch;
+
+    // Baterka
+    if (gameState.flashlightOn) {
+      gameState.battery = Math.max(0, gameState.battery - dt * 1.0);
+      if (gameState.battery <= 0) {
+        flashlight.intensity = Math.random() > 0.2 ? 0.65 : 0.08;
+      } else {
+        flashlight.intensity = (gameState.scareShake > 0 && Math.random() > 0.5) ? 0.4 : 4.1;
+      }
+    } else {
+      flashlight.intensity = 0;
+    }
+
+    flashlight.position.copy(camera.position);
+    const lookDir = new THREE.Vector3(0, 0, -1).applyEuler(camera.rotation);
+    flashlight.target.position.copy(camera.position).add(lookDir.multiplyScalar(5));
+    flashlight.target.updateMatrixWorld();
+
+    // Zbieranie predmetov
+    for (const item of collectibles) {
+      if (item.picked) continue;
+      item.mesh.rotation.y += dt * 2.2;
+      const d = Math.hypot(camera.position.x - item.mesh.position.x, camera.position.z - item.mesh.position.z);
+      if (d < 1.5) {
+        item.picked = true;
+        item.mesh.visible = false;
+        if (item.type === 'fuse') {
+          gameState.fusesCollected++;
+          playTone(520, 880, 0.18, 'sine', 0.12);
+          if (gameState.fusesCollected >= gameState.fusesNeeded) {
+            exitLight.color.setHex(0x22c55e);
+            exitDoorMesh.material.emissive.setHex(0x14532d);
+            showToast('VŠETKY POISTKY NÁJDENÉ! BEŽ K ZELENÝM DVERÁM!');
+          } else {
+            showToast(`POISTKA ZOBRATÁ (${gameState.fusesCollected}/${gameState.fusesNeeded})`);
+          }
+        } else if (item.type === 'battery') {
+          gameState.battery = Math.min(100, gameState.battery + 45);
+          playTone(400, 620, 0.15, 'triangle', 0.1);
+          showToast('+45% BATÉRIE');
+        } else if (item.type === 'medkit') {
+          gameState.hp = Math.min(100, gameState.hp + 40);
+          playTone(350, 520, 0.2, 'sine', 0.12);
+          showToast('+40% ZDRAVIA');
+        }
+        updateHUD();
+      }
+    }
+
+    // Únikové dvere
+    if (gameState.fusesCollected >= gameState.fusesNeeded) {
+      const distExit = Math.hypot(
+        camera.position.x - levelExitCell.x * CELL,
+        camera.position.z - levelExitCell.y * CELL
+      );
+      if (distExit < 2.15) {
+        gameState.playing = false;
+        if (document.pointerLockElement) document.exitPointerLock();
+        hudEl.style.display = 'none';
+        crosshairEl.style.display = 'none';
+        if (currentLevelIdx < LEVELS.length - 1) {
+          document.getElementById('next-title').textContent = `LEVEL ${currentLevelIdx + 1} PREŽITÝ`;
+          screenNext.classList.remove('hidden');
+        } else {
+          screenWin.classList.remove('hidden');
+        }
+        return;
+      }
+    }
+
+    // AI Monštier
+    const pGridX = Math.round(camera.position.x / CELL);
+    const pGridY = Math.round(camera.position.z / CELL);
+    let nearestDist = 999;
+
+    for (const m of monsters) {
+      const mx = m.mesh.position.x, mz = m.mesh.position.z;
+      const dist = Math.hypot(camera.position.x - mx, camera.position.z - mz);
+      if (dist < nearestDist) nearestDist = dist;
+
+      m.twitchPhase += dt * 12;
+      const { headGrp, jawGrp, arms } = m.mesh.userData;
+      if (Math.sin(m.twitchPhase * 0.7) > 0.92) {
+        headGrp.rotation.z = (Math.random() - 0.5) * 0.55;
+        headGrp.rotation.y = (Math.random() - 0.5) * 0.45;
+        jawGrp.rotation.x = 0.2 + Math.random() * 0.4;
+      } else {
+        headGrp.rotation.z *= 0.85;
+        headGrp.rotation.y *= 0.85;
+        jawGrp.rotation.x = 0.1 + Math.abs(Math.sin(now * 0.005)) * 0.18;
+      }
+
+      if (m.type === 2) m.mesh.position.y = 0.15 + Math.sin(now * 0.004) * 0.12;
+      arms[0].rotation.x = Math.sin(now * 0.006) * 0.25;
+      arms[1].rotation.x = -Math.sin(now * 0.006) * 0.25;
+
+      const detectRange = running ? 26 : gameState.flashlightOn ? 19 : 11;
+      if (dist < detectRange) m.aggro = true;
+
+      m.repathTimer -= dt;
+      if (m.repathTimer <= 0) {
+        m.repathTimer = 0.45;
+        const mgx = Math.round(mx / CELL);
+        const mgy = Math.round(mz / CELL);
+        if (m.aggro) {
+          const [nx, ny] = nextStepTowards(levelGrid, mgx, mgy, pGridX, pGridY);
+          m.targetX = nx; m.targetY = ny;
+        } else {
+          const dirs = [[1,0],[-1,0],[0,1],[0,-1]].filter(([dx,dy]) => {
+            const tx = mgx + dx, ty = mgy + dy;
+            return tx >= 0 && tx < cfg.size && ty >= 0 && ty < cfg.size && levelGrid[ty][tx] === 0;
+          });
+          if (dirs.length) {
+            const [dx, dy] = dirs[Math.floor(Math.random() * dirs.length)];
+            m.targetX = mgx + dx; m.targetY = mgy + dy;
+          }
+        }
+      }
+
+      const goalX = m.targetX * CELL, goalZ = m.targetY * CELL;
+      const dx = goalX - mx, dz = goalZ - mz;
+      const stepLen = Math.hypot(dx, dz);
+      if (stepLen > 0.08) {
+        const curSpd = m.aggro ? m.speed : m.speed * 0.55;
+        m.mesh.position.x += (dx / stepLen) * curSpd * dt;
+        m.mesh.position.z += (dz / stepLen) * curSpd * dt;
+        m.mesh.rotation.y = Math.atan2(dx, dz);
+      }
+      if (m.aggro && dist < 8) {
+        m.mesh.lookAt(camera.position.x, m.mesh.position.y, camera.position.z);
+      }
+
+      if (dist < 1.35 && gameState.hurtCooldown <= 0) {
+        gameState.hp -= 35;
+        gameState.hurtCooldown = 1.8;
+        gameState.scareShake = 0.65;
+        playJumpScareSFX();
+        updateHUD();
+
+        if (gameState.hp <= 0) {
+          gameState.playing = false;
+          if (document.pointerLockElement) document.exitPointerLock();
+          hudEl.style.display = 'none';
+          crosshairEl.style.display = 'none';
+          screenDead.classList.remove('hidden');
+          return;
+        } else {
+          showToast('UTRPEL SI ZRANENIE! UTEČ!');
+        }
+      }
+    }
+
+    if (gameState.hurtCooldown > 0) gameState.hurtCooldown -= dt;
+
+    const danger = Math.max(0, 1 - (nearestDist - 2) / 14);
+    bloodOverlay.style.opacity = Math.max(danger * 0.85, gameState.hurtCooldown > 1.0 ? 0.95 : 0);
+    if (nearestDist < 13) {
+      heartbeatTimer -= dt * (1.2 + danger * 2.5);
+      if (heartbeatTimer <= 0) {
+        heartbeatTimer = 1.0;
+        playTone(58, 30, 0.14, 'sine', 0.15 * danger);
+      }
+    }
+
+    if (Math.random() < 0.15) updateHUD();
+    renderer.render(scene, camera);
+  }
+
+  requestAnimationFrame(animate);
+})();
+</script>
+</body>
+</html>
